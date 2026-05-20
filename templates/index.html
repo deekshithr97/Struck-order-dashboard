@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MES Integration Support Dashboard</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="brand">
+                <i class="fa-solid fa-network-wired logo-icon"></i>
+                <div class="brand-text">
+                    <h1>MES Sync</h1>
+                    <span class="sub-brand">Support Portal</span>
+                </div>
+            </div>
+
+            <!-- Simulation Controls -->
+            <div class="sidebar-section">
+                <h2><i class="fa-solid fa-flask"></i> Error Simulator</h2>
+                <p class="section-desc">Instantly inject mock orders to test integration behavior and validations.</p>
+                <div class="simulator-presets">
+                    <button class="btn btn-preset btn-success-preset" onclick="simulateOrder('valid')">
+                        <i class="fa-solid fa-circle-check"></i> Inject Valid Order
+                    </button>
+                    <button class="btn btn-preset btn-warning-preset" onclick="simulateOrder('missing_material')">
+                        <i class="fa-solid fa-triangle-exclamation"></i> Inject Missing Material
+                    </button>
+                    <button class="btn btn-preset btn-danger-preset" onclick="simulateOrder('invalid_qty')">
+                        <i class="fa-solid fa-square-minus"></i> Inject Negative Qty
+                    </button>
+                </div>
+            </div>
+
+            <!-- Manual Order Creator -->
+            <div class="sidebar-section">
+                <h2><i class="fa-solid fa-plus"></i> Create ERP Order</h2>
+                <form id="create-order-form" onsubmit="handleCreateOrder(event)">
+                    <div class="form-group">
+                        <label for="form-order-id">Order ID <span class="label-hint">(optional)</span></label>
+                        <input type="text" id="form-order-id" placeholder="Auto-generated e.g., WO-10007">
+                    </div>
+                    <div class="form-group">
+                        <label for="form-material">Material Code</label>
+                        <input type="text" id="form-material" placeholder="e.g. MAT-ALPHA">
+                    </div>
+                    <div class="form-group">
+                        <label for="form-quantity">Quantity</label>
+                        <input type="number" id="form-quantity" placeholder="e.g. 150">
+                    </div>
+                    <div class="form-group">
+                        <label for="form-status">Initial Status</label>
+                        <select id="form-status">
+                            <option value="RELEASED">RELEASED (Triggers Sync)</option>
+                            <option value="DRAFT">DRAFT (Saves locally)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="form-desc">Description</label>
+                        <textarea id="form-desc" rows="2" placeholder="Describe the work order..."></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">
+                        <i class="fa-solid fa-paper-plane"></i> Create Order
+                    </button>
+                </form>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <!-- Header -->
+            <header class="main-header">
+                <div class="header-title">
+                    <h2>Integration Dashboard</h2>
+                    <p class="breadcrumbs">Systems: Mock_ERP <i class="fa-solid fa-right-left"></i> Mock_MES</p>
+                </div>
+                
+                <div class="header-actions">
+                    <div class="sync-status-indicator">
+                        <span class="status-dot pulsing green"></span>
+                        <span class="status-label">Daemon Active (60s)</span>
+                    </div>
+                    <button class="btn btn-primary" id="btn-sync-now" onclick="triggerSyncNow()">
+                        <i class="fa-solid fa-rotate"></i> <span id="sync-btn-text">Sync Now</span>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Metrics Cards Grid -->
+            <section class="metrics-grid">
+                <div class="metric-card card-blue">
+                    <div class="metric-icon"><i class="fa-solid fa-database"></i></div>
+                    <div class="metric-details">
+                        <span class="metric-title">ERP Work Orders</span>
+                        <h3 class="metric-value" id="stat-total-erp">-</h3>
+                    </div>
+                </div>
+                
+                <div class="metric-card card-green">
+                    <div class="metric-icon"><i class="fa-solid fa-square-poll-horizontal"></i></div>
+                    <div class="metric-details">
+                        <span class="metric-title">MES Received</span>
+                        <h3 class="metric-value" id="stat-total-mes">-</h3>
+                    </div>
+                </div>
+
+                <div class="metric-card card-red" id="card-stuck-orders">
+                    <div class="metric-icon"><i class="fa-solid fa-circle-exclamation"></i></div>
+                    <div class="metric-details">
+                        <span class="metric-title">Stuck in Integration</span>
+                        <h3 class="metric-value" id="stat-failed">-</h3>
+                    </div>
+                </div>
+
+                <div class="metric-card card-purple">
+                    <div class="metric-icon"><i class="fa-solid fa-chart-line"></i></div>
+                    <div class="metric-details">
+                        <span class="metric-title">Sync Success Rate</span>
+                        <h3 class="metric-value" id="stat-success-rate">-%</h3>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Workspace Tabs -->
+            <section class="workspace-section">
+                <div class="tabs-header">
+                    <button class="tab-btn active" onclick="switchTab('stuck-tab')">
+                        <i class="fa-solid fa-triangle-exclamation"></i> Stuck Orders <span class="tab-badge" id="badge-stuck">0</span>
+                    </button>
+                    <button class="tab-btn" onclick="switchTab('erp-tab')">
+                        <i class="fa-solid fa-server"></i> ERP Database
+                    </button>
+                    <button class="tab-btn" onclick="switchTab('mes-tab')">
+                        <i class="fa-solid fa-industry"></i> MES Database
+                    </button>
+                    <button class="tab-btn" onclick="switchTab('logs-tab')">
+                        <i class="fa-solid fa-terminal"></i> Integration Logs
+                    </button>
+                </div>
+
+                <div class="tabs-content">
+                    <!-- Stuck Orders Tab -->
+                    <div id="stuck-tab" class="tab-pane active">
+                        <div class="table-container">
+                            <div class="table-header">
+                                <h3><i class="fa-solid fa-circle-xmark status-failed-color"></i> Stuck Orders Requiring Action</h3>
+                                <p class="table-subtitle">Orders released from ERP that failed validation constraints during transfer.</p>
+                            </div>
+                            <table class="data-table" id="stuck-orders-table">
+                                <thead>
+                                    <tr>
+                                        <th>Order ID</th>
+                                        <th>Material Code</th>
+                                        <th>Quantity</th>
+                                        <th>Validation Failure Message</th>
+                                        <th>Failed Attempt</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <!-- Dynamic -->
+                                </tbody>
+                            </table>
+                            <div class="no-data-msg hidden" id="no-stuck-msg">
+                                <i class="fa-solid fa-circle-check text-green"></i>
+                                <h4>System Fully Operational</h4>
+                                <p>No stuck work orders found in queue. All released orders are synchronized successfully!</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ERP Database Tab -->
+                    <div id="erp-tab" class="tab-pane">
+                        <div class="table-container">
+                            <div class="table-header">
+                                <h3><i class="fa-solid fa-database"></i> Mock_ERP `work_orders` Table</h3>
+                                <p class="table-subtitle">Live view of the source ERP record states.</p>
+                            </div>
+                            <table class="data-table" id="erp-orders-table">
+                                <thead>
+                                    <tr>
+                                        <th>Order ID</th>
+                                        <th>Material Code</th>
+                                        <th>Quantity</th>
+                                        <th>ERP Status</th>
+                                        <th>Integration Status</th>
+                                        <th>Created At</th>
+                                        <th>Description</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <!-- Dynamic -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- MES Database Tab -->
+                    <div id="mes-tab" class="tab-pane">
+                        <div class="table-container">
+                            <div class="table-header">
+                                <h3><i class="fa-solid fa-industry"></i> Mock_MES `work_orders` Table</h3>
+                                <p class="table-subtitle">Live view of the destination shopfloor database.</p>
+                            </div>
+                            <table class="data-table" id="mes-orders-table">
+                                <thead>
+                                    <tr>
+                                        <th>Order ID</th>
+                                        <th>Material Code</th>
+                                        <th>Quantity</th>
+                                        <th>MES Status</th>
+                                        <th>Transferred At</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <!-- Dynamic -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Integration Logs Tab -->
+                    <div id="logs-tab" class="tab-pane">
+                        <div class="table-container">
+                            <div class="table-header">
+                                <h3><i class="fa-solid fa-terminal"></i> Transaction Sync History</h3>
+                                <p class="table-subtitle">Audit trail of integration executions and transmission logs.</p>
+                            </div>
+                            <table class="data-table" id="logs-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Order ID</th>
+                                        <th>Sync Status</th>
+                                        <th>Log Details</th>
+                                        <th>Timestamp</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <!-- Dynamic -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Troubleshooting Edit Modal -->
+    <div id="troubleshoot-modal" class="modal-overlay">
+        <div class="modal">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-wrench"></i> Troubleshooting Order <span id="modal-title-order-id">WO-XXXX</span></h3>
+                <button class="modal-close" onclick="closeModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="error-log-box">
+                    <div class="error-log-header">
+                        <span class="terminal-dot red-dot"></span>
+                        <span class="terminal-dot yellow-dot"></span>
+                        <span class="terminal-dot green-dot"></span>
+                        <span class="error-title">SYSTEM VALIDATION RUNTIME EXCEPTION</span>
+                    </div>
+                    <pre class="error-log-text" id="modal-error-message">Error traceback details...</pre>
+                </div>
+
+                <form id="edit-order-form" onsubmit="handleEditOrder(event)">
+                    <input type="hidden" id="edit-order-id">
+                    
+                    <div class="modal-info-grid">
+                        <div>
+                            <span class="info-label">Description:</span>
+                            <span class="info-value" id="modal-desc">N/A</span>
+                        </div>
+                    </div>
+
+                    <hr class="modal-divider">
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="edit-material">Material Code</label>
+                            <input type="text" id="edit-material" required placeholder="e.g. MAT-ALPHA">
+                            <span class="form-help">Ensure material is configured in ERP. Must not be empty.</span>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="edit-quantity">Production Quantity</label>
+                            <input type="number" id="edit-quantity" required placeholder="e.g. 100">
+                            <span class="form-help">Must be a positive integer greater than 0.</span>
+                        </div>
+                    </div>
+
+                    <div class="modal-actions">
+                        <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="fa-solid fa-save"></i> Save & Queue for Retry
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification System -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- Application Script -->
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
